@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Photo Date Organizer</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .header { display: flex; gap: 10px; margin-bottom: 20px; align-items: center; flex-wrap: wrap; }
+        .header input { flex: 1; min-width: 200px; padding: 8px; font-size: 16px; }
+        .header button { padding: 8px 16px; font-size: 16px; background: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+        .header button:hover { background: #0056b3; }
+        .header button:disabled { background: #ccc; }
+        
+        .tabs { display: flex; gap: 5px; border-bottom: 2px solid #eee; margin-bottom: 20px; overflow-x: auto; padding-bottom: 5px; }
+        .tab { padding: 10px 20px; border: 1px solid #ddd; border-bottom: none; border-radius: 4px 4px 0 0; cursor: pointer; background: #f8f9fa; white-space: nowrap; }
+        .tab.active { background: white; border-bottom: 2px solid white; margin-bottom: -2px; font-weight: bold; }
+        
+        table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+        th, td { padding: 10px; text-align: left; border-bottom: 1px solid #ddd; }
+        th { background: #f8f9fa; }
+        tr:hover { background: #f5f5f5; }
+        
+        .pagination { display: flex; justify-content: center; gap: 10px; margin: 20px 0; align-items: center; }
+        .pagination button { padding: 5px 10px; }
+        
+        .actions { display: flex; gap: 10px; margin-top: 20px; border-top: 1px solid #eee; padding-top: 20px; }
+        .spacer { flex: 1; }
+        .btn-secondary { background: #6c757d; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; }
+        .btn-success { background: #28a745; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; }
+        
+        #status { margin-left: 10px; color: #666; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Photo Date Organizer</h1>
+        
+        <div class="header">
+            <input type="text" id="directory" placeholder="/path/to/your/photos" value="">
+            <input type="text" id="excludeDirs" placeholder="Dirs to exclude (e.g., Trash,Cache,.Trash)" value="">
+            <button id="scanBtn" onclick="startScan()">Scan & Analyze</button>
+            <span id="status"></span>
+        </div>
+
+        <div id="mainContent" class="hidden">
+            <div class="tabs" id="tabs"></div>
+            
+            <div class="actions">
+                <button class="btn-secondary" onclick="toggleSelection(true)">Select All on Page</button>
+                <button class="btn-secondary" onclick="toggleSelection(false)">Deselect Page</button>
+                <span class="spacer"></span>
+                <button class="btn-success" onclick="applyChanges()">Apply Selected Changes</button>
+            </div>
+
+            <table id="fileTable">
+                <thead>
+                    <tr>
+                        <th width="40"><input type="checkbox" id="selectAllHeader" onclick="toggleSelection(this.checked)"></th>
+                        <th>Original Name</th>
+                        <th>New Name</th>
+                        <th>Inferred Date</th>
+                        <th>Source</th>
+                    </tr>
+                </thead>
+                <tbody id="fileList"></tbody>
+            </table>
+
+            <div class="pagination">
+                <button onclick="changePage(-1)" id="prevBtn">Previous</button>
+                <span id="pageInfo">Page 1 of 1</span>
+                <button onclick="changePage(1)" id="nextBtn">Next</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentCategory = null;
+        let currentPage = 1;
+        let categories = [];
+        let selectedFiles = new Set(); // Stores paths of selected files across all pages? 
+        // Actually, for simplicity, let's just track current page selections or make "Select All" global?
+        // User asked for "Batch select by page" and "Batch select by category".
+        // Let's implement robust selection.
+        
+        async function startScan() {
+            const dir = document.getElementById('directory').value;
+            const excludeDirs = document.getElementById('excludeDirs').value;
+            const btn = document.getElementById('scanBtn');
+            const status = document.getElementById('status');
+            
+            btn.disabled = true;
+            status.textContent = "Scanning... This may take a while.";
+            
+            try {
+                const response = await fetch('/scan', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({directory: dir, exclude_dirs: excludeDirs})
+                });
+                
+                const data = await response.json();
+                
+                if (data.error) {
+                    alert(data.error);
+                    status.textContent = "Error.";
+                } else {
+                    categories = data.categories;
+                    status.textContent = `Found ${categories.reduce((a,b)=>a+b.count,0)} files.`;
+                    renderTabs();
+                    document.getElementById('mainContent').classList.remove('hidden');
+                    if (categories.length > 0) {
+                        switchTab(categories[0].name);
+                    }
+                }
+            } catch (e) {
+                alert("Scan failed: " + e);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function renderTabs() {
+            const container = document.getElementById('tabs');
+            container.innerHTML = '';
+            categories.forEach(cat => {
+                const div = document.createElement('div');
+                div.className = `tab ${currentCategory === cat.name ? 'active' : ''}`;
+                div.textContent = `${cat.name} (${cat.count})`;
+                div.onclick = () => switchTab(cat.name);
+                container.appendChild(div);
+            });
+        }
+
+        function switchTab(name) {
+            currentCategory = name;
+            currentPage = 1;
+            renderTabs();
+            loadFiles();
+        }
+
+        async function loadFiles() {
+            const tbody = document.getElementById('fileList');
+            tbody.innerHTML = '<tr><td colspan="5">Loading...</td></tr>';
+            
+            const response = await fetch(`/files?category=${encodeURIComponent(currentCategory)}&page=${currentPage}`);
+            const data = await response.json();
+            
+            tbody.innerHTML = '';
+            data.files.forEach(file => {
+                const tr = document.createElement('tr');
+                const isChecked = selectedFiles.has(file.path);
+                tr.innerHTML = `
+                    <td><input type="checkbox" value="${file.path}" ${isChecked ? 'checked' : ''} onchange="updateSelection(this)"></td>
+                    <td><a href="/view?path=${encodeURIComponent(file.path)}" target="_blank">${file.original_name}</a></td>
+                    <td>${file.new_name}</td>
+                    <td>${file.date_str}</td>
+                    <td>${file.source}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+            
+            document.getElementById('pageInfo').textContent = `Page ${data.current_page} of ${data.total_pages}`;
+            document.getElementById('prevBtn').disabled = data.current_page <= 1;
+            document.getElementById('nextBtn').disabled = data.current_page >= data.total_pages;
+        }
+
+        function changePage(delta) {
+            currentPage += delta;
+            loadFiles();
+        }
+
+        function updateSelection(checkbox) {
+            if (checkbox.checked) {
+                selectedFiles.add(checkbox.value);
+            } else {
+                selectedFiles.delete(checkbox.value);
+            }
+        }
+
+        function toggleSelection(checked) {
+            const checkboxes = document.querySelectorAll('#fileList input[type="checkbox"]');
+            checkboxes.forEach(cb => {
+                cb.checked = checked;
+                updateSelection(cb);
+            });
+        }
+
+        async function applyChanges() {
+            if (selectedFiles.size === 0) {
+                alert("No files selected!");
+                return;
+            }
+            
+            if (!confirm(`Apply changes to ${selectedFiles.size} files?`)) return;
+            
+            const response = await fetch('/apply', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({files: Array.from(selectedFiles)})
+            });
+            
+            const result = await response.json();
+            if (result.error) {
+                alert("Error: " + result.error);
+            } else {
+                alert(result.message);
+                selectedFiles.clear();
+                startScan(); // Refresh
+            }
+        }
+    </script>
+</body>
+</html>
