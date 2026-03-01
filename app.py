@@ -52,12 +52,16 @@ def scan():
     global organizer, grouped_files
     data = request.json
     directory = data.get('directory')
-    exclude_dirs = data.get('exclude_dirs', '').strip()  # e.g. "Trash,Cache,.Trash"
+    # we allow the caller to send an empty string meaning "no directories to
+    # exclude"; only the absence of the key should trigger default
+    exclude_dirs = data.get('exclude_dirs')
+    if isinstance(exclude_dirs, str):
+        exclude_dirs = exclude_dirs.strip()
     
     if not directory or not os.path.isdir(directory):
         return jsonify({"error": "Invalid directory"}), 400
         
-    organizer = PhotoOrganizer(directory, exclude_dirs=exclude_dirs if exclude_dirs else None)
+    organizer = PhotoOrganizer(directory, exclude_dirs=exclude_dirs)
     files = organizer.scan_directory()
     organizer.analyze_files(files)
     

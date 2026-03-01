@@ -13,10 +13,24 @@ import mimetypes
 mimetypes.init()
 
 class PhotoOrganizer:
+    # Directories we automatically ignore when scanning.
+    # The user can still override via the `exclude_dirs` argument, but if
+    # nothing is provided we fall back to a sensible default.
+    _DEFAULT_EXCLUDE = {"Photos Library.photoslibrary", "pap.er"}
+
     def __init__(self, target_dir, dry_run=True, exclude_dirs=None):
         self.target_dir = Path(target_dir).resolve()
         self.dry_run = dry_run
-        self.exclude_dirs = set(exclude_dirs.split(',')) if exclude_dirs else set()  # e.g. "Trash,Cache,.Trash"
+        # `exclude_dirs` behaves like this:
+        #   * None   -> use the default list (`_DEFAULT_EXCLUDE`)
+        #   * ""    -> user explicitly cleared filter, so use empty set
+        #   * other  -> comma‑separated list of names
+        if exclude_dirs is None:
+            self.exclude_dirs = set(self._DEFAULT_EXCLUDE)
+        else:
+            # strip whitespace; if result is empty string, treat as empty set
+            txt = exclude_dirs.strip()
+            self.exclude_dirs = set(txt.split(',')) if txt else set()
         self.supported_extensions = {'.jpg', '.jpeg', '.png', '.tiff', '.webp'}
         
         # Results stored as list of dicts:
@@ -256,7 +270,7 @@ class PhotoOrganizer:
 
     def _generate_new_name(self, original_name, date_taken):
         # Desired Format: YYYYMMDDHHmmss
-        date_str = date_taken.strftime("%Y%m%d%H%M%S")
+        date_str = date_taken.strftime("%Y%m%d_%H%M%S")
         base, ext = os.path.splitext(original_name)
         
         # User requirement:
@@ -394,10 +408,19 @@ class PhotoOrganizer:
 def main():
     parser = argparse.ArgumentParser(description="Organize photos by date.")
     parser.add_argument("directory", help="Target directory")
+    parser.add_argument(
+        "--exclude-dirs",
+        help="Comma-separated list of directory names to skip when scanning",
+        default=','.join(PhotoOrganizer._DEFAULT_EXCLUDE)
+    )
     args = parser.parse_args()
     
-    print("This script is now designed to be used with the GUI. Run gui.py instead.")
-    # But we can implement a basic CLI runner using new methods if really needed.
-    
+    print("This script is now designed to be used with the GUI. Running a quick scan/rename model for CLI.")
+    organizer = PhotoOrganizer(args.directory, dry_run=False, exclude_dirs=args.exclude_dirs)
+    files = organizer.scan_directory()
+    organizer.analyze_files(files)
+    # apply all inferred changes immediately
+    organizer.apply_changes(organizer.analyzed_files)
+
 if __name__ == "__main__":
     main()
